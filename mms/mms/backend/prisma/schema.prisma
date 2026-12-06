@@ -1,0 +1,242 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  SUPER_ADMIN
+  MANAGER
+  LOAN_OFFICER
+  CASHIER
+  ACCOUNTANT
+  RISK_OFFICER
+  AUDITOR
+  CUSTOMER
+}
+
+enum UserApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum LoanStatus {
+  SUBMITTED
+  APPROVED
+  REJECTED
+  ACTIVE
+  OVERDUE
+  NON_PERFORMING
+  CLOSED
+  WRITTEN_OFF
+}
+
+enum InstStatus {
+  PENDING
+  PARTIAL
+  PAID
+}
+
+enum CustomerMessageType {
+  CONTACT
+  FEEDBACK
+}
+
+enum CustomerMessageStatus {
+  OPEN
+  RESPONDED
+}
+
+enum CompanyExpenseCategory {
+  OFFICE_RENT
+  ELECTRICITY_INTERNET
+  TRANSPORTATION
+  IT_SOFTWARE
+  OTHER
+  EMPLOYEE_SALARIES
+}
+
+enum CompanyExpenseRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model User {
+  id String @id @default(uuid())
+  email String @unique
+  passwordHash String
+  fullName String
+  role Role
+  approvalLimitUsd Decimal @default(0) @db.Decimal(18,2)
+  isActive Boolean @default(true)
+  approvalStatus UserApprovalStatus @default(APPROVED)
+  createdAt DateTime @default(now())
+  customer Customer?
+  managerReplies CustomerMessage[] @relation("ManagerMessageReplies")
+  expenseRequestsSubmitted CompanyExpenseRequest[] @relation("CompanyExpenseSubmitter")
+  expenseRequestsReviewed CompanyExpenseRequest[] @relation("CompanyExpenseReviewer")
+}
+model SystemSetting {
+  key String @id
+  value String
+  note String?
+  requiresNbcConfirmation Boolean @default(false)
+}
+model CompanyExpense {
+  id String @id @default(uuid())
+  month String
+  category CompanyExpenseCategory
+  amount Decimal @db.Decimal(18,2)
+  updatedById String
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@unique([month, category])
+  @@index([month])
+}
+model CompanyExpenseRequest {
+  id String @id @default(uuid())
+  month String
+  pendingMonth String? @unique
+  submittedById String
+  submittedBy User @relation("CompanyExpenseSubmitter", fields: [submittedById], references: [id], onDelete: Restrict)
+  reviewedById String?
+  reviewedBy User? @relation("CompanyExpenseReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  status CompanyExpenseRequestStatus @default(PENDING)
+  reviewedAt DateTime?
+  items CompanyExpenseRequestItem[]
+  createdAt DateTime @default(now())
+
+  @@index([month, status, createdAt])
+}
+model CompanyExpenseRequestItem {
+  id String @id @default(uuid())
+  requestId String
+  request CompanyExpenseRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  category CompanyExpenseCategory
+  amount Decimal @db.Decimal(18,2)
+
+  @@unique([requestId, category])
+}
+model AuditLog {
+  id Int @id @default(autoincrement())
+  userId String?
+  action String
+  entity String
+  entityId String?
+  detail Json?
+  createdAt DateTime @default(now())
+}
+model Customer {
+  id String @id @default(uuid())
+  code String @unique
+  userId String? @unique
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+  fullNameEn String
+  fullNameKm String?
+  phone String
+  nationalIdLast4 String
+  district String?
+  province String @default("Phnom Penh")
+  businessName String
+  businessType String
+  monthlyIncomeUsd Decimal @db.Decimal(18,2)
+  monthlyExpenseUsd Decimal @db.Decimal(18,2)
+  householdExpenseUsd Decimal @default(0) @db.Decimal(18,2)
+  existingDebtPaymentUsd Decimal @default(0) @db.Decimal(18,2)
+  profileImage Bytes?
+  profileImageMimeType String?
+  consentGiven Boolean @default(false)
+  consentDate DateTime?
+  cbcStatus String @default("NOT_REQUESTED")
+  isSample Boolean @default(false)
+  loans Loan[]
+  messages CustomerMessage[]
+  createdAt DateTime @default(now())
+}
+
+model PaymentSettings {
+  id Int @id @default(1)
+  provider String @default("ABA PayWay")
+  accountName String @default("")
+  accountNumber String @default("")
+  instructions String @default("") @db.Text
+  qrImage Bytes?
+  qrMimeType String?
+  updatedById String?
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+model CustomerMessage {
+  id String @id @default(uuid())
+  customerId String
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  type CustomerMessageType
+  subject String
+  body String @db.Text
+  status CustomerMessageStatus @default(OPEN)
+  managerReply String? @db.Text
+  repliedById String?
+  repliedBy User? @relation("ManagerMessageReplies", fields: [repliedById], references: [id], onDelete: SetNull)
+  repliedAt DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([customerId, createdAt])
+  @@index([status, createdAt])
+}
+
+model Loan {
+  id String @id @default(uuid())
+  loanNumber String @unique
+  customerId String
+  customer Customer @relation(fields: [customerId], references: [id])
+  makerId String
+  checkerId String?
+  purpose String
+  amount Decimal @db.Decimal(18,2)
+  termMonths Int
+  annualRate Decimal @db.Decimal(5,2)
+  frequency String @default("MONTHLY")
+  method String @default("DECLINING_BALANCE")
+  status LoanStatus @default(SUBMITTED)
+  installmentEstimate Decimal @db.Decimal(18,2)
+  disposableIncome Decimal @db.Decimal(18,2)
+  affordabilityPass Boolean
+  overrideReason String?
+  disbursedAt DateTime?
+  installments Installment[]
+  payments Payment[]
+  createdAt DateTime @default(now())
+}
+model Installment {
+  id String @id @default(uuid())
+  loanId String
+  loan Loan @relation(fields: [loanId], references: [id])
+  number Int
+  dueDate DateTime
+  principalDue Decimal @db.Decimal(18,2)
+  interestDue Decimal @db.Decimal(18,2)
+  principalPaid Decimal @default(0) @db.Decimal(18,2)
+  interestPaid Decimal @default(0) @db.Decimal(18,2)
+  status InstStatus @default(PENDING)
+  @@unique([loanId, number])
+}
+model Payment {
+  id String @id @default(uuid())
+  receiptNo String @unique
+  loanId String
+  loan Loan @relation(fields: [loanId], references: [id])
+  amount Decimal @db.Decimal(18,2)
+  principalPart Decimal @db.Decimal(18,2)
+  interestPart Decimal @db.Decimal(18,2)
+  method String @default("CASH")
+  transactionReference String? @unique
+  receiptFile Bytes?
+  receiptMimeType String?
+  receivedById String
+  paidAt DateTime @default(now())
+}
